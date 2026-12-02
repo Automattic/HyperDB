@@ -594,6 +594,8 @@ class hyperdb extends wpdb {
 			}
 		} while ( count( $servers ) < $this->min_tries ); // phpcs:ignore Squiz.PHP.DisallowSizeFunctionsInLoops.Found
 
+		$connect_errors = array();
+
 		// Connect to a database server
 		do {
 			$unique_lagged_slaves    = array();
@@ -711,7 +713,7 @@ class hyperdb extends wpdb {
 						$this->disconnect( $dbhname );
 						$this->dbhs[ $dbhname ] = false;
 						$msg                    = "Replication lag of {$this->lag}s on $host:$port ($dbhname)";
-						$this->print_error( $msg );
+						$connect_errors[]       = $this->log_recoverable_error( $msg );
 						continue;
 					} elseif ( $this->ex_mysql_select_db( $name, $this->dbhs[ $dbhname ] ) ) {
 						$success                    = true;
@@ -768,7 +770,7 @@ class hyperdb extends wpdb {
 				$msg                   .= "'server_state' => $server_state\n";
 				$msg                   .= "'lagged_status' => " . ( isset( $lagged_status ) ? $lagged_status : HYPERDB_LAG_UNKNOWN );
 
-				$this->print_error( $msg );
+				$connect_errors[] = $this->log_recoverable_error( $msg );
 			}
 
 			if ( ! $success || ! isset( $this->dbhs[ $dbhname ] ) || ! $this->is_mysql_connection( $this->dbhs[ $dbhname ] ) ) {
@@ -777,6 +779,16 @@ class hyperdb extends wpdb {
 					$ignore_slave_lag = true;
 					continue;
 				}
+
+				/*
+				 * Every server failed: report the attempts through print_error(). They're
+				 * already logged, and print_error() doesn't log while errors are suppressed.
+				 */
+				$suppress = $this->suppress_errors( true );
+				foreach ( $connect_errors as $connect_error ) {
+					$this->print_error( $connect_error );
+				}
+				$this->suppress_errors( $suppress );
 
 				$error_details = array(
 					'host'      => $host,
@@ -1035,7 +1047,7 @@ class hyperdb extends wpdb {
 				$this->mark_server_read_only();
 
 				$msg = "Can't write to $this->dbhname - server switched to read-only mode. Retrying on configured fallback connection.";
-				$this->print_error( $msg );
+				$this->log_recoverable_error( $msg );
 
 				return $this->query( $query );
 			}
@@ -1248,6 +1260,25 @@ class hyperdb extends wpdb {
 		}
 
 		return $this->bail( $msg );
+	}
+
+	/**
+	 * Logs an error HyperDB may recover from, without reporting it like print_error().
+	 *
+	 * print_error() reports the error against the current query, so a query that
+	 * then succeeds on another server would still look failed to code that checks
+	 * for database errors.
+	 *
+	 * @param string $msg The error message.
+	 * @return string The message.
+	 */
+	public function log_recoverable_error( $msg ) {
+		if ( ! $this->suppress_errors ) {
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+			error_log( "WordPress database error $msg for query {$this->last_query} made by " . $this->get_caller() );
+		}
+
+		return $msg;
 	}
 
 	/**
