@@ -711,7 +711,7 @@ class hyperdb extends wpdb {
 						$this->disconnect( $dbhname );
 						$this->dbhs[ $dbhname ] = false;
 						$msg                    = "Replication lag of {$this->lag}s on $host:$port ($dbhname)";
-						$this->print_error( $msg );
+						$this->print_recoverable_error( $msg );
 						continue;
 					} elseif ( $this->ex_mysql_select_db( $name, $this->dbhs[ $dbhname ] ) ) {
 						$success                    = true;
@@ -768,7 +768,7 @@ class hyperdb extends wpdb {
 				$msg                   .= "'server_state' => $server_state\n";
 				$msg                   .= "'lagged_status' => " . ( isset( $lagged_status ) ? $lagged_status : HYPERDB_LAG_UNKNOWN );
 
-				$this->print_error( $msg );
+				$this->print_recoverable_error( $msg );
 			}
 
 			if ( ! $success || ! isset( $this->dbhs[ $dbhname ] ) || ! $this->is_mysql_connection( $this->dbhs[ $dbhname ] ) ) {
@@ -777,6 +777,8 @@ class hyperdb extends wpdb {
 					$ignore_slave_lag = true;
 					continue;
 				}
+
+				$this->print_error( "Can't select $dbhname - no usable server" );
 
 				$error_details = array(
 					'host'      => $host,
@@ -1035,7 +1037,7 @@ class hyperdb extends wpdb {
 				$this->mark_server_read_only();
 
 				$msg = "Can't write to $this->dbhname - server switched to read-only mode. Retrying on configured fallback connection.";
-				$this->print_error( $msg );
+				$this->print_recoverable_error( $msg );
 
 				return $this->query( $query );
 			}
@@ -1237,6 +1239,20 @@ class hyperdb extends wpdb {
 			break;
 		}
 		return $caller;
+	}
+
+	/**
+	 * Print an error that HyperDB can still recover from, without leaving it in $EZSQL_ERROR.
+	 * Core adds one entry there for each query that fails, and some code relies on that.
+	 *
+	 * @param string $msg The error message.
+	 */
+	private function print_recoverable_error( $msg ) {
+		global $EZSQL_ERROR;
+
+		$errors = $EZSQL_ERROR;
+		$this->print_error( $msg );
+		$EZSQL_ERROR = $errors; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
 	}
 
 	public function log_and_bail( $msg ) {
