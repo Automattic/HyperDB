@@ -465,6 +465,7 @@ class hyperdb extends wpdb {
 				}
 				$this->ex_mysql_query( $collation_query, $this->dbh );
 			}
+			$this->apply_sql_mode( $this->dbh );
 			return $this->dbh;
 		}
 
@@ -805,6 +806,7 @@ class hyperdb extends wpdb {
 		}
 
 		$this->set_charset( $this->dbhs[ $dbhname ], $charset, $collate );
+		$this->apply_sql_mode( $this->dbhs[ $dbhname ] );
 
 		$this->dbh = $this->dbhs[ $dbhname ]; // needed by $wpdb->_real_escape()
 
@@ -856,6 +858,39 @@ class hyperdb extends wpdb {
 			}
 			$this->ex_mysql_query( $query, $dbh );
 		}
+	}
+
+	/**
+	 * Sets WordPress-compatible session SQL modes on a specific database handle.
+	 *
+	 * Mirrors wpdb::set_sql_mode() directly on the given handle without assuming
+	 * $this->dbh already points at $dbh or re-entering query routing.
+	 *
+	 * @param resource $dbh The resource given by ex_mysql_connect
+	 */
+	protected function apply_sql_mode( $dbh ) {
+		$res = $this->ex_mysql_query( 'SELECT @@SESSION.sql_mode', $dbh );
+		if ( ! $res ) {
+			return;
+		}
+
+		$row = $this->ex_mysql_fetch_row( $res );
+		if ( ! is_array( $row ) || empty( $row[0] ) ) {
+			return;
+		}
+
+		$modes              = array_map( 'strtoupper', explode( ',', (string) $row[0] ) );
+		$incompatible_modes = (array) apply_filters( 'incompatible_sql_modes', $this->incompatible_modes );
+
+		foreach ( $modes as $i => $mode ) {
+			if ( in_array( $mode, $incompatible_modes, true ) ) {
+				unset( $modes[ $i ] );
+			}
+		}
+
+		$modes_str = implode( ',', $modes );
+
+		$this->ex_mysql_query( "SET SESSION sql_mode='$modes_str'", $dbh );
 	}
 
 	/**
